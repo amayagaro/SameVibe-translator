@@ -104,6 +104,8 @@ h1{font-family:var(--display);font-weight:700;font-size:clamp(36px,7.4vw,68px);l
 .out-sub{border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:4px;font-size:16px}
 .k{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
 .out-msg{color:var(--muted);font-size:16px}
+.err-card{display:grid;gap:14px;justify-items:start}
+.err-act{display:flex;gap:8px;flex-wrap:wrap}
 .out-body.stale{opacity:.45}
 .pane-foot{display:flex;align-items:center;gap:6px;min-height:36px;font-size:13px;color:var(--muted)}
 .pane-foot .sp{flex:1}
@@ -512,6 +514,10 @@ var I18N = {
   replyBtn:["Suggest replies","Proposer des réponses","推荐回复"],
   replyBusy:["Writing replies","Rédaction en cours","生成中"],
   replyRetry:["Try again","Réessayer","重试"],
+  retry:["Try again","Réessayer","重试"],
+  copyMine:["Copy my message","Copier mon message","复制我的消息"],
+  errOffline:["You are offline. Glossary terms and your history still work; translations need a connection.","Tu es hors ligne. Les termes du glossaire et ton historique fonctionnent toujours ; les traductions ont besoin d'une connexion.","你目前处于离线状态。词典和历史记录仍可使用，翻译需要联网。"],
+  againAria:["Translate again","Traduire à nouveau","重新翻译"],
   replyIntro:["Get three short replies you could send back, each with its meaning.","Obtiens trois réponses courtes à envoyer, chacune avec sa traduction.","获取三条可以直接发送的简短回复，并附上意思。"],
   replyNoAI:["Reply suggestions need the AI connection, which is not available in this view.","Les suggestions de réponse ont besoin de l'IA, indisponible dans cette vue.","回复建议需要连接 AI，当前页面无法使用。"],
   replyFail:["The replies did not come through. Try again.","Les réponses n'ont pas abouti. Réessaie.","回复没有生成成功，请重试。"],
@@ -1044,7 +1050,18 @@ function renderMode(){
 }
 function skeleton(){ return '<div class="sk" aria-label="' + esc(t("working")) + '"><i></i><i></i><i></i></div>'; }
 function message(html){ el.out.classList.remove("stale"); el.out.innerHTML = '<p class="out-msg">' + html + "</p>"; }
-function hintOut(key){ outMsg = key; message(esc(tx(key))); }
+function hintOut(key){ outMsg = key; outErr = false; message(esc(tx(key))); }
+/* Errors get a card with two ways out: try again, or copy the message to use it elsewhere. */
+var outErr = false;
+function errorOut(key){
+  outMsg = key; outErr = true;
+  el.out.classList.remove("stale");
+  el.out.innerHTML = '<div class="err-card"><p class="out-msg">' + esc(tx(key)) + '</p><div class="err-act">' +
+    '<button type="button" class="btn ghost" data-err="retry">' + esc(t("retry")) + "</button>" +
+    '<button type="button" class="btn ghost" data-err="copy">' + esc(t("copyMine")) + "</button></div></div>";
+}
+function refreshOutMsg(){ if(outErr) errorOut(outMsg); else message(esc(tx(outMsg))); }
+function offline(){ return typeof navigator.onLine === "boolean" && !navigator.onLine; }
 /* The free allowance resets at 00:00 UTC; show that moment in the reader's own time (08:00 in Shenzhen). */
 var LOCALE = {en:"en-GB", fr:"fr-FR", zh:"zh-CN"};
 function resetTime(){
@@ -1195,6 +1212,7 @@ function renderLib(){
     return '<li><button type="button" class="h-open" data-open="' + esc(e.id) + '">' +
       '<span class="h-meta">' + esc((LANGS[e.from] || LANGS[e.r.detected_language] || t("auto")) + " → " + LANGS[e.to] + " · " + t("m_" + e.mode)) + "</span>" +
       '<span class="h-src">' + esc(e.text) + '</span><span class="h-tr">' + esc(e.r.translation) + "</span></button>" +
+      '<button type="button" class="icon" data-again="' + esc(e.id) + '" aria-label="' + esc(t("againAria")) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>' +
       '<button type="button" class="icon" data-del="' + esc(e.id) + '" aria-label="' + esc(t("delAria")) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></li>';
   }).join("");
 }
@@ -1249,7 +1267,7 @@ function applyLang(){
   renderMode(); renderGloss(); renderLib();
   if(cur && cur.example && state.example){ show(exampleEntry(state.example, cur.mode)); }
   else if(cur){ show(cur); }
-  else if(outMsg){ message(esc(t(outMsg))); }
+  else if(outMsg){ refreshOutMsg(); }
 }
 
 /* ---------- actions ---------- */
@@ -1477,6 +1495,7 @@ function translate(opts){
   }
 
   if(ctl) ctl.abort();
+  if(offline()){ ctl = null; setBusy(false); errorOut("errOffline"); return; }
   var my = ctl = new AbortController();
   setBusy(true);
   outMsg = "";
@@ -1510,7 +1529,7 @@ function translate(opts){
   }).catch(function(e){
     if(my.signal.aborted) return;
     setBusy(false);
-    hintOut(failKey(e, "errFail"));
+    errorOut(offline() ? "errOffline" : failKey(e, "errFail"));
   });
 }
 
@@ -1536,6 +1555,17 @@ function review(sample, entry, snap, prompt){
     if(entry.check === "fixed" && el.src.value.trim() === entry.text){ show(entry); toast(t("tag_fixed") + " · " + (entry.issue || t("why_fixed"))); }
     else renderTag();
   });
+}
+
+/* History: put an old message back in the input, with its languages and mode, and translate it. */
+function translateAgain(entry){
+  if(ctl) ctl.abort(); setBusy(false);
+  cur = null; state.example = null;
+  state.from = LANGS[entry.from] ? entry.from : "auto"; state.to = entry.to; state.mode = entry.mode;
+  el.from.value = state.from; el.to.value = state.to; renderMode();
+  el.src.value = entry.text; updateCount(); showSrcView(false);
+  $("#translator").scrollIntoView({behavior:"smooth", block:"start"});
+  translate();
 }
 
 function rerunIfShown(){
@@ -1645,6 +1675,11 @@ el.altList.addEventListener("click", function(e){
   var b = e.target.closest("[data-alt]"); if(b && cur) copy(cur.r.alternatives[+b.getAttribute("data-alt")].text);
 });
 el.replyBtn.addEventListener("click", suggestReplies);
+el.out.addEventListener("click", function(e){
+  var b = e.target.closest("[data-err]"); if(!b) return;
+  if(b.getAttribute("data-err") === "retry") translate();
+  else copy(el.src.value.trim());
+});
 el.exTag.addEventListener("click", function(){ var w = tagWhy(); if(w) toast(w); });
 el.deeperBtn.addEventListener("click", function(){
   if(!cur || el.src.value.trim() !== cur.text) return;
@@ -1675,6 +1710,12 @@ el.libList.addEventListener("click", function(e){
     list = list.filter(function(x){ return x.id !== id; });
     if(state.tab === "recent"){ history_ = list; store.set("history", list); } else { saved = list; store.set("saved", list); renderSaveBtn(); }
     renderLib(); return;
+  }
+  var a = e.target.closest("[data-again]");
+  if(a){
+    var again = null; list.forEach(function(x){ if(x.id === a.getAttribute("data-again")) again = x; });
+    if(again) translateAgain(again);
+    return;
   }
   var o = e.target.closest("[data-open]"); if(!o) return;
   var entry = null; list.forEach(function(x){ if(x.id === o.getAttribute("data-open")) entry = x; });
