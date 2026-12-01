@@ -56,12 +56,16 @@ Misread messages lead to awkward replies, and many international students end up
 - 🎚️ **Three modes**: *Same Vibe* turns slang into equivalent slang, *Neutral* gives clear standard language, *Explain* tells you what the sender really means.
 - 🔍 **Slang decoded**: each term is highlighted, colour-linked to its equivalent, with its literal and real meaning.
 - 🌡️ **Tone check**: a formal-to-slang meter, who the wording suits, and who could take it badly.
-- 💬 **Reply helper**: alternative wordings and three suggested replies in the other person's language.
+- 💬 **Reply helper**: alternative wordings and three suggested replies in the other person's language. Tap one to copy it, then paste it in WeChat.
+- 🛡️ **Personal details hidden automatically**: phone numbers, emails, links, @names and WeChat IDs are replaced by placeholders before anything is sent, then put back on screen.
+- 🧠 **Remembers your settings**: target language, mode and who you are talking with come back on your next visit.
+- ⌨️ **Keyboard**: Ctrl/⌘ + Enter translates, Esc stops, C copies the translation.
 - ⚡ **Instant glossary answers**: known codes such as `520`, `111` or `mdr` are answered on the spot, with no AI call.
 - 🧭 **Smart routing**: short messages get a fast answer, hard ones get a full analysis and a second check, and a message someone already translated comes back instantly. See [Workflow design](#workflow-design).
 - 🀄 **Pinyin** with tone marks on every Chinese output.
 - 🌐 **Trilingual interface** (English, Français, 中文), picked from the browser language.
-- ⭐ **History and phrasebook**, kept privately in the browser.
+- ⭐ **History and phrasebook**, kept privately in the browser, with *Translate again* and delete on each item.
+- 🧯 **Clear errors**: offline, quota used up or connection problems show a card with *Try again* and *Copy my message*.
 - 🌗 **Light and dark themes**, keyboard accessible, mobile first.
 
 ## Architecture
@@ -86,7 +90,19 @@ flowchart LR
 | **Model** | `@cf/zai-org/glm-4.7-flash` on Workers AI, or any OpenAI-compatible API | Translation and analysis |
 | **Storage** | `localStorage` | History (25), phrasebook (60), UI language, anonymous browser id for the rate limit |
 
-No database and no accounts. A message sent **with** context is never stored on a server; a message sent without context is kept 7 days in the shared cache (the page footer says so).
+No database and no accounts. A message sent **with** context, or with hidden personal details, is never stored on a server; any other message is kept 7 days in the shared cache (the page footer says so).
+
+### Privacy
+
+| What | Where it goes |
+|:--|:--|
+| Your message and context | To the AI, after masking: phone numbers (8+ digits), emails, links, @names and WeChat IDs become `[phone 1]`, `[email 1]`, `[link 1]`, `[mention 1]`, `[wechat 1]` |
+| The hidden details | Never sent. Kept in your browser and put back into the translation on screen. A badge ("2 details hidden") lists them |
+| Slang digit codes | Never masked: `111`, `520`, `1314`, `5201314`, `23333333`… are checked against the glossary first; dates such as `2026-12-08` are kept too |
+| History, phrasebook, settings | `localStorage` only: `samevibe.history`, `samevibe.saved`, `samevibe.notes` (site language), `samevibe.defaults`, `samevibe.mask`, `samevibe.cid` (anonymous id for the rate limit) |
+| Shared cache | Only messages with no context and nothing hidden |
+
+Masking is on by default and can be turned off under *Add context*. It does not catch first names written in plain text, so the footer still asks users to remove them.
 
 ### Translation pipeline
 
@@ -306,25 +322,29 @@ At the expected 50 translations a day, SameVibe uses about 6 % of the daily neur
 
 ## Testing
 
-Run in headless Chromium at 390 px against the real Worker code, with a simulated, slowly streaming model:
+`tests/` runs the real page and the real Worker code in headless Chromium at 375 px, with a simulated streaming model and an in-memory KV. **41 automated checks, all passing.**
 
-| Scenario | Result |
+```bash
+npm i playwright && npx playwright install chromium
+RATE_PER_MIN=100 node tests/server.mjs 8808 8807 0.2 &
+node tests/run.mjs
+```
+
+| Area | Checks |
 |:--|:--|
-| `520` → French | ✅ Instant "jtm", 0 AI calls |
-| `Mdr je suis au sol` → English | ✅ First words after ≈ 0.3 s |
-| Legacy event format `{response}` | ✅ Parsed |
-| Model rejects the no-thinking setting | ✅ Worker retries without it |
-| Cut or malformed JSON | ✅ One non-streamed retry |
-| Daily quota reached | ✅ Clear message with the reset time; glossary and cached messages still work |
-| Foreign origin or foreign prompt | ✅ `403` / `400` |
-| Router: 14 test messages | ✅ 3 instant, 6 quick, 5 full + review |
-| Review finds an error (`nsdd` read literally) | ✅ Translation replaced, tag "Corrected" with the reason |
-| Same message from a second browser | ✅ "Instant · shared", 0 neurons |
-| Message with context | ✅ Never cached (`BYPASS`) |
-| Too many messages in a row | ✅ "Wait a few seconds" message |
-| English, French and Chinese interface | ✅ All new labels translated |
+| Upgrade | History and phrasebook saved by the previous version still load |
+| Routing (unchanged) | `tkt jsp` → Quick · `nsdd，但是这个方案真的不行` → review and correction |
+| Masking | `+86 138 0013 8000`, emails, @names, links and WeChat IDs never appear in any request body (translation, review and replies); placeholders are sent instead; originals come back on screen; the badge lists them; a masked prompt is not cached; `5201314`, `111`, `520`, `23333333` and dates are not masked; the switch turns masking off |
+| Errors | Worker unreachable → card, *Try again* works, *Copy my message* copies · offline message, glossary still works offline · quota message with the reset time |
+| Replies | One block, pinyin under Chinese replies, tap copies with the "paste it in WeChat" toast |
+| History | Delete one item · *Translate again* |
+| Settings | Target language, mode and audience remembered after a reload; a returning visit opens on an empty input |
+| Keyboard | Esc stops a running translation · C copies the translation |
+| Interface | No untranslated labels in English, French or Chinese · mode help with an example · no horizontal scroll at 375 px in dark mode · no JavaScript errors |
 
-The before/after measurements are in [Workflow design](#workflow-design).
+Earlier checks (still valid): instant glossary answers, cut or malformed JSON retry, legacy event format, foreign origin or prompt refused (`403` / `400`), same message from a second browser served from the cache, context never cached, rate limit message. The before/after measurements are in [Workflow design](#workflow-design).
+
+**Not tested automatically**: the real Workers AI model and its speed, iOS Safari and the WeChat in-app browser, screen readers. Try those by hand before the demo.
 
 ## Roadmap
 
@@ -348,7 +368,7 @@ The before/after measurements are in [Workflow design](#workflow-design).
 - **Shared quota**: a whole class testing at once can still use up the daily allowance; the cache only helps when people send the same messages.
 - **Rate limit memory**: counters live in each Worker instance, so the limit is approximate. Enough to stop one person flooding the model, not a security control.
 - **Same model for every tier**: the free catalogue's smaller models are weaker on Chinese slang and barely cheaper, so routing changes the size of the answer, not the model.
-- **Privacy**: messages are sent to an AI provider. Remove names and personal details before pasting.
+- **Privacy**: messages are sent to an AI provider. Masking hides phone numbers, emails, links, @names and WeChat IDs, but not first names written in plain text.
 - **Freshness**: slang changes fast; the glossary should be reviewed every semester.
 
 ## Project structure
@@ -357,6 +377,7 @@ The before/after measurements are in [Workflow design](#workflow-design).
 .
 ├── index.html        # The whole web app (UI, i18n, glossary, pipeline)
 ├── worker.js         # Cloudflare Worker: proxy, shared cache, rate limit, logs
+├── tests/            # Local test server (simulated model) and 41 automated checks
 ├── docs/
 │   ├── screenshot-light.png
 │   └── screenshot-dark.png

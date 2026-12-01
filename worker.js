@@ -26,6 +26,7 @@ const CF_MODEL = "@cf/zai-org/glm-4.7-flash";
 const MAX_PROMPT = 12000;
 const CACHE_TTL = 7 * 24 * 3600;            // seconds a shared answer is kept
 const NO_CONTEXT = "<context>\n(none)\n</context>";
+const MASKED = /\[(phone|email|link|mention|wechat) \d+\]/;   // placeholders the page puts in place of personal details
 // Workers AI price of GLM-4.7-Flash, in neurons per token (5,500 per million in, 36,400 per million out).
 const NEURONS_IN = 5500 / 1e6, NEURONS_OUT = 36400 / 1e6;
 
@@ -79,7 +80,8 @@ export default {
     const log = (extra) => console.log(JSON.stringify({ sv: "req", tier, ms: Date.now() - t0, ...extra }));
 
     // 1. Shared cache. Only messages sent without context are shared: the context may hold private details.
-    const cacheable = !!env.CACHE && tier !== "replies" && prompt.includes(NO_CONTEXT);
+    //    A message where the page hid personal details ([phone 1], [email 1]...) is never shared either.
+    const cacheable = !!env.CACHE && tier !== "replies" && prompt.includes(NO_CONTEXT) && !MASKED.test(prompt);
     const key = cacheable ? "sv1:" + (await sha256(model + "|" + tier + "|" + prompt)) : "";
     if (cacheable) {
       const hit = await env.CACHE.get(key).catch(() => null);
