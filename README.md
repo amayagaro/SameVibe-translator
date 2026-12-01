@@ -165,7 +165,7 @@ Explanations and labels are returned in the user's interface language.
 
 ### Slang glossary
 
-A hand-curated trilingual table of **60 entries** (20 Chinese, 18 French, 22 English) that the translator checks before every answer.
+A hand-curated trilingual table of **68 entries** (20 Chinese, 23 French, 25 English) that the translator checks before every answer. Terms whose meaning depends on the sentence (`grave`, `dm`, `it's giving`, `111`, `nsdd`…) carry a note and always get the full analysis with a review.
 
 | Detection rule | Example |
 |:--|:--|
@@ -322,7 +322,7 @@ At the expected 50 translations a day, SameVibe uses about 6 % of the daily neur
 
 ## Testing
 
-`tests/` runs the real page and the real Worker code in headless Chromium at 375 px, with a simulated streaming model and an in-memory KV. **41 automated checks, all passing.**
+`tests/` runs the real page and the real Worker code in headless Chromium at 375 px, with a simulated streaming model and an in-memory KV. **49 automated checks, all passing.**
 
 ```bash
 npm i playwright && npx playwright install chromium
@@ -361,10 +361,30 @@ Earlier checks (still valid): instant glossary answers, cut or malformed JSON re
 - [ ] Regression suite of 50-100 real messages, run on every prompt change
 - [ ] Hosting reachable from mainland China without a VPN
 
+## Manual test results
+
+Tested by hand on the live site on 1 December 2026, then fixed and covered by automated checks.
+
+| Test | Result | Fix |
+|:--|:--|:--|
+| Long messages, mixed languages, traditional Chinese, typos | ✅ | |
+| A message that gives an order to the AI | ✅ Translated, not obeyed | |
+| Airplane mode, single glossary term | ✅ Answered from the glossary | |
+| Slang number codes (`520`, `111`…) | ✅ | |
+| `06 12 34 56 78` in a message | ❌ The number was hidden from the AI, but the model dropped the placeholder, so it vanished from the translation | Reworded placeholders are recognised, and a dropped one is added back after the translation |
+| `C'est grave` (serious) | ❌ Translated as slang `fr` | The glossary note now says `grave` is slang only alone or as an intensifier; new rule: never turn a standard word into slang |
+| `J'ai trop le seum frr` | ⚠️ Slang decoded, but `frr` became `fr` (for real) | New entries `frr` (frère → *bro*) and `le seum` |
+| `It's giving` | ❌ Word for word: *ça donne* | New entry *ça rend bien*; marked as two-sided, so a sentence gets the full analysis with alternatives |
+| `It's giving, slayy`, French interface | ⚠️ Good explanation, weak translation; fine with the English interface | Same entry, plus `slayy` matches `slay` |
+| `Slt tfk dm?` | ❌ `tfk dm` left as is | New entries `tfk` (tu fais quoi → *wyd*) and `dm` (demain, with a note that DM means private message in English) |
+| `Slt tfk dm?` without VPN | ❌ No answer | Not fixable for free: see below |
+
+Not tested yet: VoiceOver, other browsers, the daily quota under load, timed latency on the real model.
+
 ## Known limitations
 
 - **Model quality**: free models are weaker on slang; the glossary only covers the terms it contains.
-- **Access from mainland China**: `github.io` and `workers.dev` are often slow or blocked without a VPN.
+- **Access from mainland China**: `github.io` and `workers.dev` are often slow or blocked without a VPN (confirmed in testing). Glossary answers still work, since they need no network. A fix would need hosting inside mainland China, which requires an ICP licence.
 - **Shared quota**: a whole class testing at once can still use up the daily allowance; the cache only helps when people send the same messages.
 - **Rate limit memory**: counters live in each Worker instance, so the limit is approximate. Enough to stop one person flooding the model, not a security control.
 - **Same model for every tier**: the free catalogue's smaller models are weaker on Chinese slang and barely cheaper, so routing changes the size of the answer, not the model.
@@ -377,7 +397,7 @@ Earlier checks (still valid): instant glossary answers, cut or malformed JSON re
 .
 ├── index.html        # The whole web app (UI, i18n, glossary, pipeline)
 ├── worker.js         # Cloudflare Worker: proxy, shared cache, rate limit, logs
-├── tests/            # Local test server (simulated model) and 41 automated checks
+├── tests/            # Local test server (simulated model) and 49 automated checks
 ├── docs/
 │   ├── screenshot-light.png
 │   └── screenshot-dark.png

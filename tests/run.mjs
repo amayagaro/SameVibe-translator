@@ -118,6 +118,31 @@ st = await api("/__state");
 check("switch turns masking off", st.bodies.some((b) => b.includes("13800138000")));
 await p.check("#maskOpt");
 
+// --- manual test findings (1 Dec 2026)
+await hook("/__reset");
+r = await tr(p, { text: "reword appelle-moi au 06 12 34 56 78" });
+check("reworded placeholder still restored", r.out.includes("06 12 34 56 78") && !/téléphone 1/.test(r.out), r.out);
+r = await tr(p, { text: "drop appelle-moi au 06 12 34 56 78" });
+check("dropped placeholder: number kept in the translation", r.out.includes("06 12 34 56 78"), r.out);
+r = await tr(p, { text: "drop on se voit demain", ctx: "son numéro 06 12 34 56 78" });
+check("a number from the context is not added to the translation", !r.out.includes("06 12 34 56 78"), r.out);
+const lastPrompt = async (kind) => { const c = (await api("/__state")).calls.filter((x) => x.kind === kind); return c.length ? c[c.length - 1].prompt : ""; };
+await hook("/__reset");
+r = await tr(p, { text: "C'est grave ce qui s'est passé hier", to: "en" });
+let pr = await lastPrompt("full");
+check("'c'est grave': note on standard French + no-slang rule", /standard French/.test(pr) && /Keep standard words standard/.test(pr) && /Double-checked|Corrected/.test(r.tag), r.tag);
+await tr(p, { text: "J'ai trop le seum frr", to: "en" });
+pr = (await api("/__state")).calls.at(-1).prompt;
+check("'le seum frr': glossary gives seum and frr = frère (bro)", /seum/.test(pr) && /frère/.test(pr) && /bro/.test(pr));
+r = await tr(p, { text: "Slt tfk dm?", to: "en" });
+pr = await lastPrompt("full");
+check("'tfk dm': tu fais quoi + demain, full analysis with review", /tu fais quoi/.test(pr) && /demain/.test(pr) && /Double-checked|Corrected/.test(r.tag), r.tag);
+r = await tr(p, { text: "It's giving", to: "fr" });
+check("'It's giving' alone: instant slang answer", r.tag === "Instant · glossary" && /ça rend bien/.test(r.out), r.tag + " " + r.out);
+r = await tr(p, { text: "It's giving, slayy", to: "fr" });
+pr = await lastPrompt("full");
+check("'It's giving, slayy': both terms found, full analysis with review", /it's giving/i.test(pr) && /tu gères/.test(pr) && /Double-checked|Corrected/.test(r.tag), r.tag);
+
 // --- error card, retry, offline, quota
 await hook("/__down");
 r = await tr(p, { text: "test erreur réseau stp" });

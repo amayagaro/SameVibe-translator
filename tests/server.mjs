@@ -32,7 +32,11 @@ function answerFor(prompt) {
       { text: "Pas ce soir dsl", pinyin: "", meaning: "Not tonight, sorry", label: "Decline" }] }) };
   }
   const quick = /Keep it short/.test(prompt);
-  const o = { detected_language: "fr", translation: "TR: " + msg, pinyin: "", explanation: "fake meaning ".repeat(quick ? 5 : 15).trim(), register: 4, tone_label: "Casual",
+  // Test hooks: "reword" makes the fake model rename a placeholder, "drop" makes it lose it.
+  let tr = "TR: " + msg;
+  if (/reword/.test(msg)) tr = tr.replace(/\[phone (\d+)\]/g, "[téléphone $1]");
+  if (/drop/.test(msg)) tr = tr.replace(/\[(phone|email|link|mention|wechat) \d+\]/g, "").replace(/\s+/g, " ");
+  const o = { detected_language: "fr", translation: tr, pinyin: "", explanation: "fake meaning ".repeat(quick ? 5 : 15).trim(), register: 4, tone_label: "Casual",
     slang: [{ term: "mdr", reading: "", meaning: "laughing", equivalent: "lol", uncertain: false }] };
   if (!quick) Object.assign(o, { good_for: "Friends", careful_with: "", alternatives: [{ text: "Alt: " + msg, pinyin: "", label: "Softer" }, { text: "Alt 2", pinyin: "", label: "Formal" }] });
   return { kind: quick ? "quick" : "full", text: JSON.stringify(o) };
