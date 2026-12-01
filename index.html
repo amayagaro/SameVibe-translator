@@ -513,7 +513,8 @@ var I18N = {
   ctxPh:["Paste the earlier messages, or describe what is going on. Example: we are planning dinner after the midterm.","Colle les messages précédents ou décris la situation. Exemple : on organise un dîner après les partiels.","粘贴之前的消息，或描述一下情况。例如：我们在商量期中考试后一起吃饭。"],
   go:["Translate","Traduire","翻译"],
   going:["Translating","Traduction en cours","翻译中"],
-  hint:["Ctrl or ⌘ + Enter","Ctrl ou ⌘ + Entrée","Ctrl 或 ⌘ + Enter"],
+  hint:["Ctrl or ⌘ + Enter to translate · Esc to stop · C to copy","Ctrl ou ⌘ + Entrée pour traduire · Échap pour arrêter · C pour copier","Ctrl 或 ⌘ + Enter 翻译 · Esc 停止 · C 复制"],
+  stopped:["Translation stopped. Edit your message or press Translate again.","Traduction arrêtée. Modifie ton message ou appuie à nouveau sur Traduire.","已停止翻译。可以修改消息，或再次点击“翻译”。"],
   tryEx:["Try an example","Essaie un exemple","试试示例"],
   hSlang:["Slang decoded","Argot décodé","俚语解读"],
   hReply:["Reply in their language","Répondre dans sa langue","用对方的语言回复"],
@@ -1546,6 +1547,7 @@ function translate(opts){
   if(ex && text === ex.text && state.to === ex.to && (state.from === "auto" || state.from === ex.from) && noCtx){
     show(exampleEntry(ex, state.mode)); return;
   }
+  saveDefaults();
   if(!el.ctx.value.trim() && !opts.force){
     var whole = wholeTerm(text);
     if(whole){
@@ -1644,6 +1646,18 @@ function translateAgain(entry){
   translate();
 }
 
+/* The last target language, mode and audience come back on the next visit (this browser only). */
+var DEFAULTS_V = 1;
+function saveDefaults(){ store.set("defaults", {v:DEFAULTS_V, to:state.to, mode:state.mode, aud:state.aud}); }
+function loadDefaults(){
+  var d = store.get("defaults", null);
+  if(!d || d.v !== DEFAULTS_V || !LANGS[d.to] || !MODE_RULE[d.mode] || !AUD[d.aud]) return false;
+  state.to = d.to; state.mode = d.mode; state.aud = d.aud;
+  if(state.from === state.to){ state.from = "auto"; el.from.value = "auto"; }
+  el.to.value = state.to; renderMode(); setRadio(el.aud, "data-aud", state.aud);
+  return true;
+}
+
 function rerunIfShown(){
   if(busy || (cur && el.src.value.trim() === cur.text)) translate();
 }
@@ -1690,11 +1704,11 @@ function resetOut(key){
 /* ---------- events ---------- */
 el.seg.addEventListener("click", function(e){
   var b = e.target.closest("[data-mode]"); if(!b) return;
-  state.mode = b.getAttribute("data-mode"); renderMode(); rerunIfShown();
+  state.mode = b.getAttribute("data-mode"); renderMode(); saveDefaults(); rerunIfShown();
 });
 el.aud.addEventListener("click", function(e){
   var b = e.target.closest("[data-aud]"); if(!b) return;
-  state.aud = b.getAttribute("data-aud"); setRadio(el.aud, "data-aud", state.aud);
+  state.aud = b.getAttribute("data-aud"); setRadio(el.aud, "data-aud", state.aud); saveDefaults();
 });
 el.from.addEventListener("change", function(){
   state.from = el.from.value;
@@ -1727,6 +1741,15 @@ el.src.addEventListener("input", function(){
 });
 el.src.addEventListener("keydown", function(e){
   if(e.key === "Enter" && (e.metaKey || e.ctrlKey)){ e.preventDefault(); translate({scroll:true}); }
+});
+/* Esc stops a running translation; C copies the translation when you are not typing. */
+document.addEventListener("keydown", function(e){
+  if(e.key === "Escape" && busy && ctl){ ctl.abort(); ctl = null; setBusy(false); hintOut("stopped"); return; }
+  if((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing){
+    var tg = e.target, tag = tg && tg.tagName;
+    if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (tg && tg.isContentEditable)) return;
+    if(cur && el.src.value.trim() === cur.text){ e.preventDefault(); copy(cur.r.translation); }
+  }
 });
 el.srcView.addEventListener("click", editSource);
 el.srcView.addEventListener("keydown", function(e){ if(e.key === "Enter" || e.key === " "){ e.preventDefault(); editSource(); } });
@@ -1823,8 +1846,10 @@ function start(data){
     el.src.value = data.text.slice(0, 1500); updateCount();
     el.insights.hidden = true;
     hintOut("pressGo");
+  } else if(loadDefaults()){
+    hintOut("outPh");                  // returning visitor: empty input, their settings already chosen
   } else {
-    loadExample(EXAMPLES[0]);
+    loadExample(EXAMPLES[0]);          // first visit: show what SameVibe does
   }
   use("tts").then(function(x){ tts = x; if(x && cur) el.speak.hidden = false; });
 }
