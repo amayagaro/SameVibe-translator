@@ -87,6 +87,7 @@ h1{font-family:var(--display);font-weight:700;font-size:clamp(36px,7.4vw,68px);l
 .seg button{flex:1;padding:9px 8px;border-radius:999px;font-size:15px;font-weight:500;color:var(--muted);white-space:nowrap}
 .seg button[aria-checked="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .mode-desc{font-size:14px;color:var(--muted);text-align:center;margin-top:-6px}
+.mode-desc .mode-ex{display:block;font-size:13px;margin-top:2px;opacity:.85}
 .panes{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pane{border-radius:20px;padding:16px 16px 10px;display:flex;flex-direction:column;gap:8px;min-height:220px;min-width:0}
 .pane.in{border:1px solid var(--line);background:var(--surface)}
@@ -530,6 +531,11 @@ var I18N = {
   detected:["Detected: ","Détecté : ","检测到："],
   copyAlt:["Copy this wording","Copier cette formulation","复制这个说法"],
   copyReply:["Copy this reply","Copier cette réponse","复制这条回复"],
+  copiedReply:["Copied, paste it in WeChat","Copié, colle-le dans WeChat","已复制，去微信粘贴吧"],
+  exLabel:["Example: ","Exemple : ","例："],
+  x_same_vibe:["mdr → lol","lol → mdr","mdr → 哈哈哈"],
+  x_neutral:["mdr → that's funny","lol → c'est drôle","mdr → 好好笑"],
+  x_explain:["mdr → \"mort de rire\": they are laughing","lol → « laughing out loud » : la personne rit","mdr → “mort de rire”，表示对方在笑"],
   working:["Working","En cours","处理中"],
   libH:["Your translations","Tes traductions","你的翻译"],
   libSub:["Go back to a recent message, or star the phrases you want to keep.","Retrouve un message récent ou mets une étoile aux phrases à garder.","查看最近的消息，或给想保留的句子加星标。"],
@@ -945,10 +951,10 @@ function toast(msg){
   el.toast.textContent = msg; el.toast.hidden = false;
   clearTimeout(toastT); toastT = setTimeout(function(){ el.toast.hidden = true; }, Math.max(2600, String(msg).length * 55));
 }
-function copy(text){
+function copy(text, doneKey){
   if(!text) return;
   try{
-    navigator.clipboard.writeText(text).then(function(){ toast(t("copied")); }, function(){ toast(t("copyBlocked")); });
+    navigator.clipboard.writeText(text).then(function(){ toast(t(doneKey || "copied")); }, function(){ toast(t("copyBlocked")); });
   }catch(e){ toast(t("copyBlocked")); }
 }
 function highlight(text, pairs){
@@ -1034,7 +1040,7 @@ function remember(entry){
 /* ---------- rendering ---------- */
 function renderMode(){
   setRadio(el.seg, "data-mode", state.mode);
-  el.modeDesc.textContent = t("d_" + state.mode);
+  el.modeDesc.innerHTML = esc(t("d_" + state.mode)) + '<span class="mode-ex">' + esc(t("exLabel") + t("x_" + state.mode)) + "</span>";
 }
 function skeleton(){ return '<div class="sk" aria-label="' + esc(t("working")) + '"><i></i><i></i><i></i></div>'; }
 function message(html){ el.out.classList.remove("stale"); el.out.innerHTML = '<p class="out-msg">' + html + "</p>"; }
@@ -1646,7 +1652,7 @@ el.deeperBtn.addEventListener("click", function(){
   translate({force:"full"});
 });
 el.replyList.addEventListener("click", function(e){
-  var b = e.target.closest("[data-reply]"); if(b && cur && cur.replies) copy(cur.replies[+b.getAttribute("data-reply")].text);
+  var b = e.target.closest("[data-reply]"); if(b && cur && cur.replies) copy(cur.replies[+b.getAttribute("data-reply")].text, "copiedReply");
 });
 el.glossQ.addEventListener("input", function(){ glossUI.q = el.glossQ.value; renderGloss(); });
 el.glossLang.addEventListener("click", function(e){
