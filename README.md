@@ -58,6 +58,7 @@ Misread messages lead to awkward replies, and many international students end up
 - 🌡️ **Tone check**: a formal-to-slang meter, who the wording suits, and who could take it badly.
 - 💬 **Reply helper**: alternative wordings and three suggested replies in the other person's language.
 - ⚡ **Instant glossary answers**: known codes such as `520`, `111` or `mdr` are answered on the spot, with no AI call.
+- 🧭 **Smart routing**: short messages get a fast answer, hard ones get a full analysis and a second check, and a message someone already translated comes back instantly. See [Workflow design](#workflow-design).
 - 🀄 **Pinyin** with tone marks on every Chinese output.
 - 🌐 **Trilingual interface** (English, Français, 中文), picked from the browser language.
 - ⭐ **History and phrasebook**, kept privately in the browser.
@@ -67,41 +68,45 @@ Misread messages lead to awkward replies, and many international students end up
 
 ```mermaid
 flowchart LR
-    U["Browser<br/>index.html"] -- "POST {prompt}" --> W["Cloudflare Worker<br/>worker.js"]
+    U["Browser<br/>index.html<br/>router"] -- "POST {prompt, tier}" --> W["Cloudflare Worker<br/>worker.js"]
+    W <-- "get / put" --> K[("Workers KV<br/>shared cache")]
     W -- "env.AI.run()" --> M["Workers AI<br/>GLM-4.7-Flash"]
     W -. "optional API_KEY" .-> Z["OpenAI-compatible API"]
     M -- "event stream" --> W
     W -- "text stream" --> U
+    W -. "one log line per request" .-> L["Workers Logs"]
 ```
 
 | Layer | Technology | Responsibility |
 |:--|:--|:--|
 | **Front end** | A single `index.html`: HTML, CSS, vanilla JS. No framework, no build step | UI, i18n, glossary detection, prompt building, streaming parser |
 | **Hosting** | GitHub Pages | Serves the static page |
-| **Proxy** | Cloudflare Worker (ES module) | Keeps credentials server-side, filters requests, streams answers |
+| **Proxy** | Cloudflare Worker (ES module) | Keeps credentials server-side, filters requests, caps each tier's output, rate-limits, streams answers |
+| **Shared cache** | Workers KV | Answers kept 7 days, only for messages sent without context |
 | **Model** | `@cf/zai-org/glm-4.7-flash` on Workers AI, or any OpenAI-compatible API | Translation and analysis |
-| **Storage** | `localStorage` only | History (25), phrasebook (60), UI language |
+| **Storage** | `localStorage` | History (25), phrasebook (60), UI language, anonymous browser id for the rate limit |
 
-No database, no accounts, and no message is stored on a server.
+No database and no accounts. A message sent **with** context is never stored on a server; a message sent without context is kept 7 days in the shared cache (the page footer says so).
 
 ### Translation pipeline
 
 ```
-message ──► validate ──► whole message is a glossary term? ──yes──► instant local answer
+message ──► validate ──► glossary term or already answered? ──yes──► instant answer
                                      │ no
                                      ▼
-              detect glossary terms ──► build prompt ──► stream from Worker
-                                                               │
-                         render ◄── normalise ◄── parse JSON ◄─┘ (one non-streamed retry if broken)
+          route (quick / full / full + review) ──► build prompt ──► Worker: cache, limit, model
+                                                                              │
+     review (hard cases) ◄── render ◄── normalise ◄── parse JSON ◄────────────┘ (one retry if broken)
 ```
 
 1. **Validate**: message of 1 to 1,500 characters, two different languages.
-2. **Instant path**: if the whole message is exactly one glossary term and there is no context, the answer comes from the glossary. No network call, no quota used.
-3. **Glossary injection**: otherwise, detected terms are added to the prompt as authoritative definitions.
-4. **Prompt**: task, rules, glossary block, message and context in `<message>` / `<context>` tags, plus a strict JSON schema.
+2. **Instant path**: a single glossary term with no context is answered from the glossary; a prompt already answered in this tab is answered from memory. No network call, no quota used.
+3. **Route**: plain rules pick the tier (see [Workflow design](#workflow-design)).
+4. **Prompt**: task, rules, glossary block, message and context in `<message>` / `<context>` tags, plus the JSON schema of the tier.
 5. **Stream**: the `translation` field is extracted from the partial JSON and shown while the rest is still being generated.
 6. **Parse and normalise**: tolerant parsing (`<think>` blocks, code fences, trailing commas), then type checks, length caps and defaults on every field.
-7. **Recover**: if the stream is cut or malformed, one non-streamed retry in lenient mode.
+7. **Recover**: if the stream is cut or malformed, one non-streamed retry in lenient mode; if the free model is busy, one retry after 1.5 s.
+8. **Review**: for hard cases only, a second short pass checks the draft that is already on screen.
 
 <details>
 <summary><b>Response schema</b></summary>
@@ -161,12 +166,95 @@ Entries were cross-checked against Wiktionary (*Chinese internet slang*), the CH
 |:--|:--|
 | **Credentials** | Model access lives in the Worker (binding or secret), never in the page |
 | **Origin allowlist** | Only `ALLOWED_ORIGIN` is served; other origins get `403` |
-| **Prompt allowlist** | Prompts must start with one of the site's two templates and stay under 12,000 characters, so the Worker is not an open AI endpoint |
+| **Prompt allowlist** | Prompts must start with one of the site's three templates (translation, review, replies) and stay under 12,000 characters, so the Worker is not an open AI endpoint |
+| **Output budget per tier** | `quick` 700 tokens · `full` 2,500 · `check` 900 · `replies` 900. The tier comes from the prompt itself; the page can only ask for the smaller `quick` budget |
+| **Shared cache** | Key: SHA-256 of model + tier + prompt, in KV for 7 days. Only complete, valid JSON answers are stored, and only for prompts with no context. Hits skip the rate limit and the quota |
+| **Per-user rate limit** | 12 model calls per minute per browser (`RATE_PER_MIN`), 120 per IP so that a class on one campus Wi-Fi is not blocked. Review calls and cache hits are not counted |
+| **Logging** | One JSON line per request: `{"sv":"req", tier, cache, status, ms, in_tok, out_tok, neurons}` in Workers Logs |
 | **No CORS preflight** | The body is sent without a JSON content type, which saves one round trip per request |
 | **Streaming** | Server-sent events are converted into a plain-text stream of the answer only (reasoning is dropped) |
 | **Latency** | The model's thinking phase is turned off, with an automatic fallback if the setting is rejected |
 | **Timeouts** | The page aborts after 30 s without new data; a new request cancels the previous one |
-| **Errors** | Quota errors return `429`, upstream errors `502`, both logged as `SameVibe error:` in Observability |
+| **Errors** | `429` with a reason the page explains to the user: `daily_quota` (with the reset time), `slow_down`, `busy`. Once the daily quota is reached, the Worker answers at once instead of asking the model again. Upstream errors return `502` |
+
+## Workflow design
+
+> Feedback we received: *"consider applying AI workflow design patterns such as routing, parallelization or reflection to balance translation quality, costs and latency (especially when several users are online at once)."*
+
+Our priorities, in order: **latency** (students read a message and want to answer now), **cost** (one free allowance of 10,000 neurons a day for everyone), then **quality**. Most messages are short and easy; a few are hard. So SameVibe uses **routing** as its backbone, and **reflection only on hard cases**.
+
+```mermaid
+flowchart TD
+    A["Message"] --> B{"Single glossary term,<br/>or already answered in this tab?"}
+    B -- yes --> I["⚡ Instant answer<br/>no AI call"]
+    B -- no --> R{"Router in the page<br/>plain rules, no AI"}
+    R -- "short and simple" --> Q["Quick prompt<br/>key slang only · 700 tokens max"]
+    R -- "Explain mode, context,<br/>unknown abbreviation, > 120 characters" --> F["Full prompt<br/>full analysis · 2,500 tokens max"]
+    R -- "hard case" --> H["Full prompt<br/>+ review"]
+    Q --> W{"Worker: same message<br/>already translated?"}
+    F --> W
+    H --> W
+    W -- "yes (shared cache)" --> S["⚡ Instant · shared<br/>0 neurons"]
+    W -- no --> L["Rate limit, then<br/>Workers AI, streamed"]
+    L --> D["Answer on screen"]
+    D -- "hard case only" --> V["Reflection: short review pass<br/>returns ok, or a fix"]
+    V --> X["✓ Double-checked<br/>or ✎ Corrected"]
+```
+
+### The four tiers
+
+| Tier | When | What the model returns | Tag shown |
+|:--|:--|:--|:--|
+| **0. Glossary or cache** | The message is one glossary term, was answered in this tab, or was sent by someone else without context in the last 7 days | Nothing: no AI call | *Instant · glossary* / *Instant · shared* |
+| **1. Quick** | ≤ 120 characters, ≤ 2 glossary terms, no context, *Same Vibe* or *Neutral* mode, not to a professor | Translation, pinyin, one-sentence meaning, tone, up to 3 slang items | *Quick*, with a **Full analysis** button |
+| **2. Full** | *Explain* mode, context added, an abbreviation not in the glossary, or 121-280 characters | The complete analysis: up to 6 slang items, who it suits, alternatives | *Full analysis* |
+| **3. Full + review** | A hard case: an ambiguous glossary term inside a sentence (`111`, `grave`, `nsdd`, `666`, `绝绝子`), 3 or more glossary terms, more than 280 characters, or a message to a professor | The full analysis, then a second short pass that answers `{"verdict":"ok"}` or a corrected translation | *Double-checking* → *Double-checked* or *Corrected* |
+
+Design choices:
+
+- **The router costs nothing.** It is a few string checks on the glossary hits, the length, the mode and the audience. An AI router would add a call and a wait to every message.
+- **The draft is never held back.** The review runs after the answer is on screen, so a hard case is not slower than before; at worst the translation updates a second later, with the reason.
+- **The user can always ask for more.** A quick answer offers *Full analysis*; tapping the tag says which path was taken and why.
+- **Only private-safe answers are shared.** Context often holds names and plans, so prompts with context are never cached.
+- **Clear limits instead of silent degradation.** When the daily allowance is used up, the page says so and gives the reset time; glossary terms and cached messages keep working.
+
+### Before and after
+
+Measured on the real page and the real Worker code in headless Chromium, with a **simulated model** (first token after 0.45 s, then 50 tokens/s, 120 ms network). The model speed is an assumption, so read the ratios rather than the seconds. "Answer" is the time until the full answer is on screen; the first words appear after ≈ 0.9 s in both versions thanks to streaming.
+
+**One student, 14 test messages, empty cache**
+
+| Message | Before | Before, neurons | After: path | After | After, neurons |
+|:--|--:|--:|:--|--:|--:|
+| `111`, `520`, `mdr` | 0.0 s | 0 | Instant · glossary | 0.0 s | 0 |
+| `tkt jsp` | 7.1 s | 16.4 | Quick | 3.7 s | 9.4 |
+| *Are you coming to the library later?…* | 4.6 s | 11.1 | Quick | 2.1 s | 5.9 |
+| `Mdr je suis au sol` | 6.0 s | 14.3 | Quick | 3.1 s | 8.3 |
+| `笑死我了，他真的是yyds` | 7.1 s | 16.5 | Quick | 3.7 s | 9.6 |
+| `no cap that midterm was brutal, I'm cooked` → 中文 | 8.5 s | 19.0 | Quick | 4.3 s | 10.8 |
+| `Wesh, t'es chaud pour un grec ce soir ?` | 6.4 s | 14.9 | Quick | 3.2 s | 8.5 |
+| `111，明天见` | 6.0 s | 14.5 | Double-checked | 6.0 s (+0.8 s check) | 17.8 |
+| `nsdd，但是这个方案真的不行` | 6.0 s | 14.4 | **Corrected** | 6.0 s (+1.4 s fix) | 18.7 |
+| `grave, on se capte demain à la BU ?` (Explain) | 7.8 s | 17.5 | Double-checked | 7.7 s (+0.8 s) | 20.7 |
+| A 300-character message | 15.1 s | 31.7 | Double-checked | 15.1 s (+0.9 s) | 37.2 |
+| A message to a professor | 7.9 s | 18.0 | Double-checked | 7.9 s (+0.8 s) | 21.5 |
+| **Total / median** | **median 7.1 s** | **188** | | **median 4.3 s** | **168** |
+
+**Five students at once**, each sending the 14 messages in a different order, 3 s apart:
+
+| Scenario | Version | Model calls | Neurons | Median answer | 90th percentile |
+|:--|:--|--:|--:|--:|--:|
+| Same messages (like a class demo) | Before | 55 | 942 | 7.1 s | 8.5 s |
+| | **After** | **18** (62 cache hits) | **194 (−79 %)** | **0.2 s** | 6.0 s |
+| Different wording for each student | Before | 55 | 945 | 7.1 s | 8.6 s |
+| | **After** | 80 (25 are short reviews) | **845 (−11 %)** | **4.4 s (−39 %)** | 8.0 s |
+
+What the numbers say:
+
+- **Latency**: routing halves the wait for the common case (short messages). Hard cases keep the same wait, plus a check that runs while the user is already reading.
+- **Cost**: routing alone saves about 11 % of neurons, because reviews spend part of what quick answers save. The big saving is the shared cache when many people send the same messages, which is exactly the demo situation.
+- **Quality**: the review is spent where errors are likely (ambiguous terms, dense slang) or costly (a professor). In the test, it caught `nsdd` read literally instead of ironically.
+- **Several users at once**: the rate limit first blocked the five simulated students because they shared one IP address, like a campus Wi-Fi. The IP limit is now ten times looser than the per-browser limit.
 
 ## Quick start
 
@@ -182,9 +270,14 @@ Entries were cross-checked against Wiktionary (*Chinese internet slang*), the CH
 |:--|:--|:--:|:--|
 | `AI` | Workers AI binding | ✓ | |
 | `ALLOWED_ORIGIN` | Text | ✓ | `https://<username>.github.io` |
+| `CACHE` | KV namespace binding | recommended | Any namespace, e.g. `samevibe-cache`. Without it the site works, with no shared cache |
+| `RATE_PER_MIN` | Text | | Model calls per user and per minute, default `12` |
+| `MODEL_QUICK` | Text | | Another model for the quick tier only |
 | `API_KEY` | Secret | | Key for an OpenAI-compatible API (Zhipu by default). Replaces Workers AI |
 | `MODEL` | Text | | Another model, e.g. `@cf/qwen/qwen3-30b-a3b-fp8` |
 | `API_URL` | Text | | Another OpenAI-compatible endpoint |
+
+Then turn on **Settings → Observability → Workers Logs** to see one line per request.
 
 ### 2. Connect the page
 
@@ -203,9 +296,13 @@ Push to GitHub, then **Settings → Pages → Deploy from a branch**.
 | Resource | Free allowance | SameVibe usage |
 |:--|:--|:--|
 | GitHub Pages | Free for public repositories | One static file |
-| Cloudflare Workers | 100,000 requests / day | One request per AI translation |
-| Workers AI | 10,000 neurons / day, shared by all users, reset 00:00 UTC (08:00 Shenzhen) | ≈ 100 to 150 AI translations / day *(estimate)* |
-| Glossary answers | Unlimited | No AI call |
+| Cloudflare Workers | 100,000 requests / day | One request per AI translation, plus one per review |
+| Workers AI | 10,000 neurons / day, shared by all users, reset 00:00 UTC (08:00 Shenzhen) | ≈ 6 to 11 neurons for a quick answer, 14 to 32 for a full one, 3 to 6 for a review *(simulated estimate)* |
+| Workers KV | 100,000 reads and 1,000 writes / day | One read per AI request, one write per new message |
+| Workers Logs | 200,000 log events / day | Two per request |
+| Glossary and cache answers | Unlimited | No AI call |
+
+At the expected 50 translations a day, SameVibe uses about 6 % of the daily neurons. The real risk is a spike, such as the whole class trying the same examples during the demo: that is what the shared cache absorbs.
 
 ## Testing
 
@@ -218,8 +315,16 @@ Run in headless Chromium at 390 px against the real Worker code, with a simulate
 | Legacy event format `{response}` | ✅ Parsed |
 | Model rejects the no-thinking setting | ✅ Worker retries without it |
 | Cut or malformed JSON | ✅ One non-streamed retry |
-| Daily quota reached | ✅ Clear "too many requests" message |
+| Daily quota reached | ✅ Clear message with the reset time; glossary and cached messages still work |
 | Foreign origin or foreign prompt | ✅ `403` / `400` |
+| Router: 14 test messages | ✅ 3 instant, 6 quick, 5 full + review |
+| Review finds an error (`nsdd` read literally) | ✅ Translation replaced, tag "Corrected" with the reason |
+| Same message from a second browser | ✅ "Instant · shared", 0 neurons |
+| Message with context | ✅ Never cached (`BYPASS`) |
+| Too many messages in a row | ✅ "Wait a few seconds" message |
+| English, French and Chinese interface | ✅ All new labels translated |
+
+The before/after measurements are in [Workflow design](#workflow-design).
 
 ## Roadmap
 
@@ -227,6 +332,9 @@ Run in headless Chromium at 390 px against the real Worker code, with a simulate
 - [x] Trilingual interface
 - [x] Glossary with instant answers
 - [x] Free hosting with streaming
+- [x] Routing, shared cache, review of hard cases, rate limit, request logs
+- [ ] Tune the routing rules on a week of real logs (share of quick answers, review corrections)
+- [ ] Parallel calls for the full tier if logs show long waits (translation first, analysis in parallel)
 - [ ] Native-speaker review of every entry (`verified_by` field)
 - [ ] Grow the glossary to 150-300 entries from Wiktionary (via kaikki.org)
 - [ ] Use the previous message as automatic context (`111` after `收到请扣1`)
@@ -237,7 +345,9 @@ Run in headless Chromium at 390 px against the real Worker code, with a simulate
 
 - **Model quality**: free models are weaker on slang; the glossary only covers the terms it contains.
 - **Access from mainland China**: `github.io` and `workers.dev` are often slow or blocked without a VPN.
-- **Shared quota**: a whole class testing at once can use up the daily allowance.
+- **Shared quota**: a whole class testing at once can still use up the daily allowance; the cache only helps when people send the same messages.
+- **Rate limit memory**: counters live in each Worker instance, so the limit is approximate. Enough to stop one person flooding the model, not a security control.
+- **Same model for every tier**: the free catalogue's smaller models are weaker on Chinese slang and barely cheaper, so routing changes the size of the answer, not the model.
 - **Privacy**: messages are sent to an AI provider. Remove names and personal details before pasting.
 - **Freshness**: slang changes fast; the glossary should be reviewed every semester.
 
@@ -246,7 +356,7 @@ Run in headless Chromium at 390 px against the real Worker code, with a simulate
 ```
 .
 ├── index.html        # The whole web app (UI, i18n, glossary, pipeline)
-├── worker.js         # Cloudflare Worker: translation proxy
+├── worker.js         # Cloudflare Worker: proxy, shared cache, rate limit, logs
 ├── docs/
 │   ├── screenshot-light.png
 │   └── screenshot-dark.png
