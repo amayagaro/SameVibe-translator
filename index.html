@@ -106,6 +106,9 @@ h1{font-family:var(--display);font-weight:700;font-size:clamp(36px,7.4vw,68px);l
 .out-msg{color:var(--muted);font-size:16px}
 .err-card{display:grid;gap:14px;justify-items:start}
 .err-act{display:flex;gap:8px;flex-wrap:wrap}
+.err-act .btn{background:transparent;border:1px solid var(--line)}
+.err-act .btn:hover{background:color-mix(in srgb, var(--ink) 6%, transparent)}
+.tagx{white-space:nowrap}
 .out-body.stale{opacity:.45}
 .pane-foot{display:flex;align-items:center;gap:6px;min-height:36px;font-size:13px;color:var(--muted)}
 .pane-foot .sp{flex:1}
@@ -526,9 +529,9 @@ var I18N = {
   errOffline:["You are offline. Glossary terms and your history still work; translations need a connection.","Tu es hors ligne. Les termes du glossaire et ton historique fonctionnent toujours ; les traductions ont besoin d'une connexion.","你目前处于离线状态。词典和历史记录仍可使用，翻译需要联网。"],
   againAria:["Translate again","Traduire à nouveau","重新翻译"],
   maskOpt:["Hide phone numbers, emails, links, @names and WeChat IDs before sending","Masquer numéros, e-mails, liens, @noms et identifiants WeChat avant l'envoi","发送前隐藏电话、邮箱、链接、@用户名和微信号"],
-  maskOne:["1 detail hidden before sending","1 info masquée avant l'envoi","发送前已隐藏 1 项信息"],
-  maskMany:["{n} details hidden before sending","{n} infos masquées avant l'envoi","发送前已隐藏 {n} 项信息"],
-  maskList:["Hidden from the AI, kept on your device: ","Masqué pour l'IA, gardé sur ton appareil : ","已对 AI 隐藏，仅保存在你的设备上："],
+  maskOne:["1 detail hidden","1 info masquée","已隐藏 1 项"],
+  maskMany:["{n} details hidden","{n} infos masquées","已隐藏 {n} 项"],
+  maskList:["Hidden before sending to the AI, kept on your device: ","Masqué avant l'envoi à l'IA, gardé sur ton appareil : ","发送给 AI 前已隐藏，仅保存在你的设备上："],
   k_phone:["phone","téléphone","电话"], k_email:["email","e-mail","邮箱"], k_link:["link","lien","链接"],
   k_mention:["@name","@nom","@用户名"], k_wechat:["WeChat ID","identifiant WeChat","微信号"],
   replyIntro:["Get three short replies you could send back, each with its meaning.","Obtiens trois réponses courtes à envoyer, chacune avec sa traduction.","获取三条可以直接发送的简短回复，并附上意思。"],
